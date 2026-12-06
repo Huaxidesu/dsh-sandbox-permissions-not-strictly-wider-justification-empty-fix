@@ -31,12 +31,20 @@ Upstream `1.0.7` shipped a patch engine whose anchors no longer matched the DSH 
 | Problem | Effect upstream | Fix in this fork |
 |---|---|---|
 | `dsh-tool-bash` anchors all mismatched (import line, `validateBashArgs` signature, schema text) | **bash was never patched** — the tool most likely to hit the bug stayed broken | Anchors rewritten against the real source; normalization is now an `insertAfter` on the existing `standingPolicy` line |
+| `dsh-sandbox` used `replaceRange` starting at the function signature | The whole `async function approveEscalation(request, approval) {` line was **deleted**, leaving a bare `return` → `SyntaxError: Illegal return statement`, so the module would not load at all | Replaced with a new `replaceLineWithBlock` op that swaps **only** the throwing line and keeps the signature |
 | `index.js` used `require('node:child_process')` in an ES module | `ReferenceError` killed `checkAndPatch`, so the advertised **auto-repair never ran** | Removed the stray `require`; `execSync` was already imported at the top |
 | `pwsh`/`fs` normalization inserted but import anchor missed | `WIDER_MODES` was **not imported** → `ReferenceError` at every call | Import anchors corrected (real line carries `sandboxPermissionsDescription`, not `canonicalPath`) |
 | `sandbox_permissions` description patched as a literal in three files | That text is produced by `sandboxPermissionsDescription()` in `dsh-sandbox`, so all three ops were no-ops | Replaced by one op on the shared function in `dsh-sandbox` |
 | `justification` description anchor missed | Stale description, model still tempted to send blanks | Anchors updated to the real text (includes the “Use the language…” sentence) |
+| `index.js` dereferenced `baseDirs[0]` before the empty-array guard | Crash when no `@deepseek-ai` directory resolved | Guard moved above the dereference |
 
-Verified in this fork: a clean `patch.js restore` → `apply` cycle hits **every** operation (12/12) across all four files.
+Verified in this fork, from a pristine tree:
+
+- `patch.js debug` → **11/11** operations match across all four files.
+- Importing all four modules succeeds (no `SyntaxError`).
+- `approveEscalation` behaviour: same-mode and narrower requests **return** the current mode; genuine widening still **throws** “requires approval”.
+
+> **Why the `dsh-sandbox` op matters most.** The original code already short-circuits `mode === effectiveMode`, but `danger-full-access` has no key in `WIDER_MODES`, so `(WIDER_MODES[effectiveMode] ?? [])` is empty and `.includes(mode)` is `false` — the guard fell through to the throw every time. Turning that throw into a return is the whole fix, and it must not touch the function signature.
 
 ## How It Works
 

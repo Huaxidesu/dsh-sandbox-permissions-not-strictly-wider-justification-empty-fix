@@ -31,12 +31,20 @@
 | 问题 | 上游的实际后果 | 本 fork 的修法 |
 |---|---|---|
 | `dsh-tool-bash` 的锚点全部失效（import 行、`validateBashArgs` 签名、schema 文本） | **bash 从未被打补丁**——最容易踩坑的工具一直是坏的 | 按真实源码重写锚点；归一化改为对既有 `standingPolicy` 行做 `insertAfter` |
+| `dsh-sandbox` 用 `replaceRange` 从函数签名开始删 | 整行 `async function approveEscalation(request, approval) {` **被删掉**，留下裸 `return` → `SyntaxError: Illegal return statement`，模块根本加载不了 | 换成新的 `replaceLineWithBlock` 操作，**只**替换抛错那一行，保留函数签名 |
 | `index.js` 在 ES module 里用了 `require('node:child_process')` | `ReferenceError` 直接打断 `checkAndPatch`，宣称的**自动修复从未真正跑过** | 删掉多余的 `require`（`execSync` 顶部早就 import 了） |
 | `pwsh`/`fs` 归一化插进去了，但 import 锚点没命中 | `WIDER_MODES` **没有 import** → 每次调用都 `ReferenceError` | 修正 import 锚点（真实行里是 `sandboxPermissionsDescription`，不是 `canonicalPath`） |
 | 三个文件都按字面量去改 `sandbox_permissions` 描述 | 那段文本由 `dsh-sandbox` 的 `sandboxPermissionsDescription()` 生成，三个操作全是空转 | 改为在 `dsh-sandbox` 里改那个共享函数，一处覆盖全部 |
 | `justification` 描述锚点没命中 | 描述陈旧，模型照样倾向于发空字段 | 锚点更新为真实文本（含 "Use the language…" 那句） |
+| `index.js` 在空数组守卫之前就解引用 `baseDirs[0]` | 找不到 `@deepseek-ai` 目录时直接崩 | 守卫移到解引用之前 |
 
-本 fork 已验证：从干净状态 `patch.js restore` → `apply`，四个文件的 **12 个操作全部命中**。
+本 fork 已从干净状态验证：
+
+- `patch.js debug` → 四个文件 **11/11** 个操作全部命中。
+- 四个模块逐一 import 成功（无 `SyntaxError`）。
+- `approveEscalation` 行为：同级与降级请求**返回**当前模式；真正的提权仍然**抛出**"requires approval"。
+
+> **为什么 `dsh-sandbox` 那个操作最关键。** 原代码本来就有 `mode === effectiveMode` 短路，但 `danger-full-access` 在 `WIDER_MODES` 里没有键，于是 `(WIDER_MODES[effectiveMode] ?? [])` 为空、`.includes(mode)` 为 `false`——每次都掉进 throw。把那个 throw 改成 return 就是全部修复，而且**绝不能动函数签名**。
 
 ## 工作原理
 

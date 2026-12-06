@@ -236,6 +236,16 @@ function replaceLine(content, target, replacement) {
   return { result: lines.join('\n'), line: idx };
 }
 
+function replaceLineWithBlock(content, target, newLines) {
+  const lines = content.split('\n');
+  const idx = findLine(lines, target);
+  if (idx === -1) return { result: content, line: -1 };
+  const indent = lines[idx].match(/^\s*/)[0];
+  const inserted = newLines.map(l => l.length > 0 ? indent + l : l);
+  lines.splice(idx, 1, ...inserted);
+  return { result: lines.join('\n'), line: idx };
+}
+
 function insertAfter(content, anchor, newLines) {
   const lines = content.split('\n');
   const idx = findLine(lines, anchor);
@@ -267,10 +277,12 @@ const SCHEMA_FS_JUSTIF_NEW = 'Required only when sandbox_permissions escalates t
 
 function getOpsForSandbox() {
   return [{
+    // 只替换 throw 那一行：把"无法扩权"从抛错改成直接返回当前模式。
+    // 绝不能用 replaceRange 从函数签名删起——那会把 `async function ...{` 一起删掉，
+    // 留下裸 return 变成 SyntaxError（上游 1.0.7 就是这么把 dsh-sandbox 弄坏的）。
     desc: 'approveEscalation: throw → return effectiveMode',
-    type: 'replaceRange',
-    anchor: 'async function approveEscalation(request, approval) {',
-    end: 'if (!(WIDER_MODES[effectiveMode] ?? []).includes(mode)) throw new Error(`sandbox escalation to "${mode}" is not strictly wider than this call\'s current "${effectiveMode}" mode`);',
+    type: 'replaceLineWithBlock',
+    target: 'if (!(WIDER_MODES[effectiveMode] ?? []).includes(mode)) throw new Error(`sandbox escalation to "${mode}" is not strictly wider than this call\'s current "${effectiveMode}" mode`);',
     newLines: [
       `// ${MARKER} No-op: requested mode is not strictly wider than the effective mode`,
       '// (equal or narrower). Grants nothing beyond what the call already holds,',
@@ -382,6 +394,12 @@ function applyOps(content, ops) {
       if (!targetExists || replacementExists) {
         alreadyApplied = true;
       }
+    } else if (op.type === 'replaceLineWithBlock') {
+      // 目标行还在且块内首行未出现 ⇒ 尚未应用
+      const targetExists = findLine(result.split('\n'), op.target) >= 0;
+      if (!targetExists || result.includes(MARKER)) {
+        alreadyApplied = true;
+      }
     } else if (op.type === 'insertAfter') {
       // 对于插入：检查 MARKER 是否已存在
       if (result.includes(MARKER)) {
@@ -403,6 +421,9 @@ function applyOps(content, ops) {
     switch (op.type) {
       case 'replaceLine':
         r = replaceLine(result, op.target, op.replacement);
+        break;
+      case 'replaceLineWithBlock':
+        r = replaceLineWithBlock(result, op.target, op.newLines);
         break;
       case 'insertAfter':
         r = insertAfter(result, op.anchor, op.newLines);
@@ -531,6 +552,9 @@ async function main() {
         if (op.type === 'replaceLine') {
           const idx = findLine(lines, op.target);
           console.log(`  ${idx >= 0 ? '✓' : '✗'} [replaceLine] ${op.desc}: 行 ${idx >= 0 ? idx + 1 : '未找到'}`);
+        } else if (op.type === 'replaceLineWithBlock') {
+          const idx = findLine(lines, op.target);
+          console.log(`  ${idx >= 0 ? '✓' : '✗'} [replaceLineWithBlock] ${op.desc}: 行 ${idx >= 0 ? idx + 1 : '未找到'}`);
         } else if (op.type === 'insertAfter') {
           const idx = findLine(lines, op.anchor);
           console.log(`  ${idx >= 0 ? '✓' : '✗'} [insertAfter] ${op.desc}: 锚点行 ${idx >= 0 ? idx + 1 : '未找到'}`);
