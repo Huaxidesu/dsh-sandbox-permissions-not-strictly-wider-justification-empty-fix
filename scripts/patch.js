@@ -279,6 +279,12 @@ function getOpsForSandbox() {
       '// no key in WIDER_MODES and previously always threw here.',
       'if (!(WIDER_MODES[effectiveMode] ?? []).includes(mode)) return effectiveMode;'
     ]
+  }, {
+    desc: 'sandboxPermissionsDescription: 说明 same-mode retry 是 no-op',
+    type: 'replaceLine',
+    target: 'return `The narrowest wider sandbox mode for a one-shot retry of the exact ${subject} the sandbox just denied; the retry asks the user for approval.`;',
+    replacement: 'return `The wider sandbox mode for a one-shot retry of the exact ${subject} the sandbox just denied; escalating to a strictly wider mode asks the user for approval, while repeating the current effective mode is accepted as a no-op.`;',
+    onMissing: 'skip'
   }];
 }
 
@@ -287,8 +293,8 @@ function getOpsForPwsh() {
     {
       desc: 'import: 添加 WIDER_MODES',
       type: 'replaceLine',
-      target: 'import { ESCALATION_TARGETS, approveEscalation, escalationHintMarker, sandboxDenialMarker, validateEscalationArgs } from "@deepseek-ai/dsh-sandbox";',
-      replacement: 'import { ESCALATION_TARGETS, WIDER_MODES, approveEscalation, escalationHintMarker, sandboxDenialMarker, validateEscalationArgs } from "@deepseek-ai/dsh-sandbox";'
+      target: 'import { ESCALATION_TARGETS, approveEscalation, escalationHintMarker, sandboxDenialMarker, sandboxPermissionsDescription, validateEscalationArgs } from "@deepseek-ai/dsh-sandbox";',
+      replacement: 'import { ESCALATION_TARGETS, WIDER_MODES, approveEscalation, escalationHintMarker, sandboxDenialMarker, sandboxPermissionsDescription, validateEscalationArgs } from "@deepseek-ai/dsh-sandbox";'
     },
     {
       desc: 'execute: 添加归一化逻辑',
@@ -300,15 +306,9 @@ function getOpsForPwsh() {
       ]
     },
     {
-      desc: 'schema: sandbox_permissions 描述',
-      type: 'replaceLine',
-      target: 'description: "The wider sandbox mode this command needs. Only valid as a one-shot retry of a command the sandbox just denied; requires justification and user approval."',
-      replacement: `description: "${SCHEMA_SANDBOX_NEW}"`
-    },
-    {
       desc: 'schema: justification 描述',
       type: 'replaceLine',
-      target: 'description: "Required with sandbox_permissions: one sentence for the user explaining why this exact command needs the wider access."',
+      target: 'description: "Required with sandbox_permissions: one sentence for the user explaining why this exact command needs the wider access. Use the language of the user’s current request."',
       replacement: `description: "${SCHEMA_JUSTIF_NEW}"`
     }
   ];
@@ -319,31 +319,22 @@ function getOpsForBash() {
     {
       desc: 'import: 添加 WIDER_MODES',
       type: 'replaceLine',
-      target: 'import { ESCALATION_TARGETS, approveEscalation, canonicalPath, escalationHintMarker, sandboxDenialMarker, validateEscalationArgs } from "@deepseek-ai/dsh-sandbox";',
-      replacement: 'import { ESCALATION_TARGETS, WIDER_MODES, approveEscalation, canonicalPath, escalationHintMarker, sandboxDenialMarker, validateEscalationArgs } from "@deepseek-ai/dsh-sandbox";'
+      target: 'import { ESCALATION_TARGETS, approveEscalation, escalationHintMarker, sandboxDenialMarker, sandboxPermissionsDescription, validateEscalationArgs } from "@deepseek-ai/dsh-sandbox";',
+      replacement: 'import { ESCALATION_TARGETS, WIDER_MODES, approveEscalation, escalationHintMarker, sandboxDenialMarker, sandboxPermissionsDescription, validateEscalationArgs } from "@deepseek-ai/dsh-sandbox";'
     },
     {
       desc: 'execute: 添加归一化逻辑',
-      type: 'replaceRange',
-      anchor: 'async execute(args, exec) {',
-      end: 'validateBashArgs(args);',
+      type: 'insertAfter',
+      anchor: 'const standingPolicy = resolveSandboxPolicy(exec);',
       newLines: [
-        'const standingPolicy = resolveSandboxPolicy(exec);',
         `// ${MARKER}: 归一化无操作升级`,
-        'if (args.sandbox_permissions !== void 0 && !(WIDER_MODES[standingPolicy.mode] ?? []).includes(args.sandbox_permissions)) args = { ...args, sandbox_permissions: void 0, justification: void 0 };',
-        'validateBashArgs(args);'
+        'if (args.sandbox_permissions !== void 0 && !(WIDER_MODES[standingPolicy.mode] ?? []).includes(args.sandbox_permissions)) args = { ...args, sandbox_permissions: void 0, justification: void 0 };'
       ]
-    },
-    {
-      desc: 'schema: sandbox_permissions 描述',
-      type: 'replaceLine',
-      target: 'description: "The wider sandbox mode this command needs. Only valid as a one-shot retry of a command the sandbox just denied; requires justification and user approval."',
-      replacement: `description: "${SCHEMA_SANDBOX_NEW}"`
     },
     {
       desc: 'schema: justification 描述',
       type: 'replaceLine',
-      target: 'description: "Required with sandbox_permissions: one sentence for the user explaining why this exact command needs the wider access."',
+      target: 'description: "Required with sandbox_permissions: one sentence for the user explaining why this exact command needs the wider access. Use the language of the user’s current request."',
       replacement: `description: "${SCHEMA_JUSTIF_NEW}"`
     }
   ];
@@ -354,8 +345,8 @@ function getOpsForFs() {
     {
       desc: 'import: 添加 WIDER_MODES',
       type: 'replaceLine',
-      target: 'import { ESCALATION_TARGETS, approveEscalation, canonicalPath, escalationHintMarker, sandboxDenialMarker, validateEscalationArgs } from "@deepseek-ai/dsh-sandbox";',
-      replacement: 'import { ESCALATION_TARGETS, WIDER_MODES, approveEscalation, canonicalPath, escalationHintMarker, sandboxDenialMarker, validateEscalationArgs } from "@deepseek-ai/dsh-sandbox";'
+      target: 'import { ESCALATION_TARGETS, approveEscalation, escalationHintMarker, sandboxDenialMarker, sandboxPermissionsDescription, validateEscalationArgs } from "@deepseek-ai/dsh-sandbox";',
+      replacement: 'import { ESCALATION_TARGETS, WIDER_MODES, approveEscalation, escalationHintMarker, sandboxDenialMarker, sandboxPermissionsDescription, validateEscalationArgs } from "@deepseek-ai/dsh-sandbox";'
     },
     {
       desc: 'resolvePolicy: 添加归一化逻辑',
@@ -367,15 +358,9 @@ function getOpsForFs() {
       ]
     },
     {
-      desc: 'schema: sandbox_permissions 描述',
-      type: 'replaceLine',
-      target: 'description: "The wider sandbox mode this file operation needs. Only valid as a one-shot retry of an operation the sandbox just denied; requires justification and user approval."',
-      replacement: `description: "${SCHEMA_FS_NEW}"`
-    },
-    {
       desc: 'schema: justification 描述',
       type: 'replaceLine',
-      target: 'description: "Required with sandbox_permissions: one sentence for the user explaining why this exact file operation needs the wider access."',
+      target: 'description: "Required with sandbox_permissions: one sentence for the user explaining why this exact file operation needs the wider access. Use the language of the user’s current request."',
       replacement: `description: "${SCHEMA_FS_JUSTIF_NEW}"`
     }
   ];

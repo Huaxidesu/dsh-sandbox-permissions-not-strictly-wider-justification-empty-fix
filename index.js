@@ -47,9 +47,14 @@ export function apply(ctx) {
       } catch {}
     }
     
+    // 必须先确认找到了目录，否则下面的 baseDirs[0] 会取到 undefined
+    if (baseDirs.length === 0) {
+      console.warn(`[${name}] 无法检查：无法定位 @deepseek-ai 目录`);
+      return;
+    }
+
     // 通过硬链接关系动态查找另一端
     const testFile = join(baseDirs[0], 'dsh-sandbox', 'lib', 'index.js');
-    const { execSync } = require('node:child_process');
     try {
       const links = execSync(`fsutil hardlink list "${testFile}"`, { encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] });
       const linkList = links.split('\n').map(l => l.trim()).filter(l => l.length > 0);
@@ -66,11 +71,6 @@ export function apply(ctx) {
         }
       }
     } catch { /* 硬链接查询失败，忽略 */ }
-    
-    if (baseDirs.length === 0) {
-      console.warn(`[${name}] 无法检查：无法定位 @deepseek-ai 目录`);
-      return;
-    }
 
     // 检查所有位置的所有文件是否都包含 MARKER
     let allPatched = true;

@@ -4,6 +4,8 @@
 
 一个 DSH 插件，修复 `sandbox_permissions` 和 `justification` 字段在 `pwsh`、`bash`、`fs`（write/edit）、`dsh-sandbox` 四个工具中的两个相关 bug。
 
+> **本 fork（`Huaxidesu/…`）修的是补丁引擎本身。** 上游 `1.0.7` 对 `dsh-tool-bash` **一个补丁都没打上**，并且让 `dsh-tool-pwsh`/`dsh-tool-fs` 引用了**未 import** 的 `WIDER_MODES`——等于把"没修好"变成"每次都报 `ReferenceError`"。详见下文 [Fork 改动](#fork-改动)。
+
 ## Bug 描述
 
 当会话已经是 `danger-full-access` 模式时，可能触发两个错误：
@@ -19,6 +21,22 @@
 
 1. **Schema 描述**：更新为明确说明 same-mode retry 是 no-op，减少模型发送空字段的倾向
 2. **运行时归一化**：在每个工具的 execute/resolvePolicy 入口添加归一化逻辑，当请求的模式不比当前模式更宽时清除升级参数
+
+真正的提权不受影响：`workspace-write → danger-full-access` 仍然会请求批准。被丢掉的只是无法扩权的请求（同级或降级）。
+
+## Fork 改动
+
+上游 `1.0.7` 的补丁引擎锚点已与 DSH 工具源码对不上，多个操作**静默失败**：
+
+| 问题 | 上游的实际后果 | 本 fork 的修法 |
+|---|---|---|
+| `dsh-tool-bash` 的锚点全部失效（import 行、`validateBashArgs` 签名、schema 文本） | **bash 从未被打补丁**——最容易踩坑的工具一直是坏的 | 按真实源码重写锚点；归一化改为对既有 `standingPolicy` 行做 `insertAfter` |
+| `index.js` 在 ES module 里用了 `require('node:child_process')` | `ReferenceError` 直接打断 `checkAndPatch`，宣称的**自动修复从未真正跑过** | 删掉多余的 `require`（`execSync` 顶部早就 import 了） |
+| `pwsh`/`fs` 归一化插进去了，但 import 锚点没命中 | `WIDER_MODES` **没有 import** → 每次调用都 `ReferenceError` | 修正 import 锚点（真实行里是 `sandboxPermissionsDescription`，不是 `canonicalPath`） |
+| 三个文件都按字面量去改 `sandbox_permissions` 描述 | 那段文本由 `dsh-sandbox` 的 `sandboxPermissionsDescription()` 生成，三个操作全是空转 | 改为在 `dsh-sandbox` 里改那个共享函数，一处覆盖全部 |
+| `justification` 描述锚点没命中 | 描述陈旧，模型照样倾向于发空字段 | 锚点更新为真实文本（含 "Use the language…" 那句） |
+
+本 fork 已验证：从干净状态 `patch.js restore` → `apply`，四个文件的 **12 个操作全部命中**。
 
 ## 工作原理
 
@@ -57,16 +75,31 @@ dsh plugin --profile web remove dsh-sandbox-permissions-not-strictly-wider-justi
 
 | 文件 | 修改内容 |
 |------|----------|
-| `dsh-sandbox/lib/index.js` | `approveEscalation`：throw → return effectiveMode |
-| `dsh-tool-pwsh/lib/index.js` | import +WIDER_MODES、execute 归一化、schema 描述 |
-| `dsh-tool-bash/lib/index.js` | import +WIDER_MODES、execute 归一化、schema 描述 |
-| `dsh-tool-fs/lib/index.js` | import +WIDER_MODES、resolvePolicy 归一化、schema 描述 |
+| `dsh-sandbox/lib/index.js` | `approveEscalation`：throw → return effectiveMode；`sandboxPermissionsDescription`：说明同级重试是 no-op |
+| `dsh-tool-pwsh/lib/index.js` | import `WIDER_MODES`、execute 归一化、`justification` 描述 |
+| `dsh-tool-bash/lib/index.js` | import `WIDER_MODES`、execute 归一化、`justification` 描述 |
+| `dsh-tool-fs/lib/index.js` | import `WIDER_MODES`、resolvePolicy 归一化、`justification` 描述 |
+
+## 验证补丁
+
+```powershell
+cd $env:DSH_HOME\profiles\<profile>\node_modules\dsh-sandbox-permissions-not-strictly-wider-justification-empty-fix
+node scripts/patch.js status   # 各文件是否含 MARKER
+node scripts/patch.js debug    # 干跑：锚点还对得上吗
+node scripts/patch.js apply    # 真正打补丁
+node scripts/patch.js restore  # 还原到原始状态
+```
+
+`debug` 每个操作打一行。出现 `✗ … 锚点=0 / 行 未找到` 说明你跑的 DSH 版本把那行挪走了——引擎会跳过它，**对应的修复不会生效**。`apply` 是幂等的：已打过的操作会报 `已是目标状态`。
+
+`apply` 之后必须**重启 DSH**：这四个文件在启动时加载，就地改写不会对运行中的会话生效。
 
 ## 兼容性
 
 - 兼容最新 `dsh-std` 插件元协定
 - 不与其他插件冲突（仅修改工具实现文件）
 - 桌面端和 WebUI 均支持（修改 DSH_HOME，与桌面端硬链接）
+- 锚点按 DSH `0.2.2` 的工具源码编写；DSH 升级后请重跑 `patch.js debug`（见[验证补丁](#验证补丁)）
 
 ## 许可证
 

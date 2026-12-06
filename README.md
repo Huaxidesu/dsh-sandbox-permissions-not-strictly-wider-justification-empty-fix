@@ -4,6 +4,8 @@ English | [中文](README.zh.md)
 
 A DSH plugin that fixes two related bugs in the `sandbox_permissions` and `justification` fields across four tools: `pwsh`, `bash`, `fs` (write/edit), and `dsh-sandbox`.
 
+> **This fork (`Huaxidesu/…`) repairs the patch engine itself.** Upstream `1.0.7` silently failed to patch `dsh-tool-bash` at all, and left `dsh-tool-pwsh`/`dsh-tool-fs` referencing an **unimported** `WIDER_MODES` — which turns a missing fix into a hard `ReferenceError`. See [Fork changes](#fork-changes) below.
+
 ## The Bug
 
 When a session is already at `danger-full-access` mode, two errors can occur:
@@ -19,6 +21,22 @@ Two-layer defense:
 
 1. **Schema descriptions**: Updated to clearly explain that same-mode retries are accepted as no-ops, reducing the model's tendency to send empty fields.
 2. **Runtime normalization**: Added normalization logic at each tool's execute/resolvePolicy entry point to clear escalation parameters when the requested mode is not strictly wider than the effective mode.
+
+Real widening is untouched: `workspace-write → danger-full-access` still asks for approval. Only requests that cannot widen (same mode, or narrower) are dropped.
+
+## Fork changes
+
+Upstream `1.0.7` shipped a patch engine whose anchors no longer matched the DSH tool sources, so several operations failed **silently**:
+
+| Problem | Effect upstream | Fix in this fork |
+|---|---|---|
+| `dsh-tool-bash` anchors all mismatched (import line, `validateBashArgs` signature, schema text) | **bash was never patched** — the tool most likely to hit the bug stayed broken | Anchors rewritten against the real source; normalization is now an `insertAfter` on the existing `standingPolicy` line |
+| `index.js` used `require('node:child_process')` in an ES module | `ReferenceError` killed `checkAndPatch`, so the advertised **auto-repair never ran** | Removed the stray `require`; `execSync` was already imported at the top |
+| `pwsh`/`fs` normalization inserted but import anchor missed | `WIDER_MODES` was **not imported** → `ReferenceError` at every call | Import anchors corrected (real line carries `sandboxPermissionsDescription`, not `canonicalPath`) |
+| `sandbox_permissions` description patched as a literal in three files | That text is produced by `sandboxPermissionsDescription()` in `dsh-sandbox`, so all three ops were no-ops | Replaced by one op on the shared function in `dsh-sandbox` |
+| `justification` description anchor missed | Stale description, model still tempted to send blanks | Anchors updated to the real text (includes the “Use the language…” sentence) |
+
+Verified in this fork: a clean `patch.js restore` → `apply` cycle hits **every** operation (12/12) across all four files.
 
 ## How It Works
 
@@ -57,16 +75,31 @@ dsh plugin --profile web remove dsh-sandbox-permissions-not-strictly-wider-justi
 
 | File | Change |
 |------|--------|
-| `dsh-sandbox/lib/index.js` | `approveEscalation`: throw → return effectiveMode |
-| `dsh-tool-pwsh/lib/index.js` | import +WIDER_MODES, execute normalization, schema descriptions |
-| `dsh-tool-bash/lib/index.js` | import +WIDER_MODES, execute normalization, schema descriptions |
-| `dsh-tool-fs/lib/index.js` | import +WIDER_MODES, resolvePolicy normalization, schema descriptions |
+| `dsh-sandbox/lib/index.js` | `approveEscalation`: throw → return effectiveMode; `sandboxPermissionsDescription`: documents the same-mode no-op |
+| `dsh-tool-pwsh/lib/index.js` | import `WIDER_MODES`, execute normalization, `justification` description |
+| `dsh-tool-bash/lib/index.js` | import `WIDER_MODES`, execute normalization, `justification` description |
+| `dsh-tool-fs/lib/index.js` | import `WIDER_MODES`, resolvePolicy normalization, `justification` description |
+
+## Verifying the patch
+
+```powershell
+cd $env:DSH_HOME\profiles\<profile>\node_modules\dsh-sandbox-permissions-not-strictly-wider-justification-empty-fix
+node scripts/patch.js status   # MARKER present per file?
+node scripts/patch.js debug    # dry run: do the anchors still match?
+node scripts/patch.js apply    # patch for real
+node scripts/patch.js restore  # back to pristine
+```
+
+`debug` prints one line per operation. A `✗ … 锚点=0 / 行 未找到` means the DSH version you run moved that line — the engine skips it, so the corresponding fix is **not** applied. `apply` is idempotent: already-patched operations report `已是目标状态`.
+
+After `apply`, **restart DSH** — these four files are loaded at startup, so an in-place edit does not take effect in a running session.
 
 ## Compatibility
 
 - Compatible with the latest `dsh-std` plugin meta protocol
 - Does not conflict with other plugins (modifies only tool implementation files)
 - Works with both desktop and web installations (modifies DSH_HOME, which is hard-linked to the desktop app)
+- Anchors are written against the DSH `0.2.2` tool sources; re-run `patch.js debug` after a DSH upgrade (see [Verifying the patch](#verifying-the-patch))
 
 ## License
 
